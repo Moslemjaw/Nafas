@@ -28,15 +28,15 @@ the lung check (including the breathing circle, in step with the phone).
 
 How it works:
 
-- The phone sends its state over MQTT, which is the same protocol we plan to use with
-  Mosquitto on the Pi. For now it uses a public broker (`broker.hivemq.com`). You can
-  add `?broker=wss://...` to the link on both devices to use a different one.
+- The phone sends its state over MQTT, through a public broker (`broker.hivemq.com`).
+  This is only for the demo. In the final system the vest talks to the Pi over a TLS
+  socket. You can add `?broker=wss://...` to the link on both devices to use a
+  different one.
 - Only numbers and labels are sent, never audio, and they are encrypted (AES-GCM). The
   key is in the `#` part of the QR link, which the browser never sends to any server,
   so the broker can't read anything.
 - The public broker adds a few seconds of delay. For the breathing circle the screen
-  uses the phone's timestamps to catch up, so it stays in step. With a broker on the
-  Pi the delay would be a few milliseconds.
+  uses the phone's timestamps to catch up, so it stays in step.
 - The QR code points to the same site the screen is opened on, so a Vercel screen pairs
   with the Vercel app.
 

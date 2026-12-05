@@ -29,10 +29,16 @@ Supervisors: Dr. Khaled Alanezi and Abdullah Karar
 
 ## Where we are now
 
+The final models for the Raspberry Pi are saved as `.pkl` files in `pickles/` (see
+[Saved models](#saved-models-pkl)). These are the numbers in our SRS and report:
+
 | Model | Trained on | Tested on | Result | Size |
 |---|---|---|---|---|
-| Cough detector | COUGHVID, Coswara, ESC-50 | 66,324 clips from people the model never saw | F1 0.948, and about half the false alarms from loud voices compared to before | 294k params, 1.2 MB |
-| Lung sounds | ICBHI 2017 | official test split, 2,756 breaths from 49 patients | ICBHI score 0.537 | 11.2M params, 44.7 MB |
+| Cough detector | COUGHVID, Coswara, ESC-50 | 66,324 clips from people the model never saw | F1 0.954 (precision 0.957, recall 0.950), threshold 0.81 | 294k params, 1.2 MB |
+| Lung sounds | ICBHI 2017 | official test split, 2,756 breaths from 49 patients | ICBHI score 0.533 (Se 0.337, Sp 0.728) | 11.2M params, 44.8 MB |
+
+The phone app still uses the round 3 ONNX models (cough F1 0.948 with threshold 0.85,
+lung 0.537), described below.
 
 Both models learned from other people's phones and stethoscopes, not from our vest
 mics, so we still need to record our own data and fine-tune on it. Our first real test
@@ -63,6 +69,8 @@ vest recordings are the most important missing piece.
 | `train.py` | cough model: features, training, testing, ONNX export, copy to the app |
 | `lung_prep.py` | cuts the ICBHI recordings into labelled breaths |
 | `train_lung.py` | lung model: same steps, with a choice of small CNN or ResNet18 |
+| `Nafas_training_Notebook.ipynb` | trains and tests both models again and saves them as `.pkl` files |
+| `pickles/` | the saved `.pkl` models and results (the lung model is on the Releases page) |
 | `web/` | the phone app (React + Vite + TypeScript), see [web/README.md](web/README.md) |
 | `.github/workflows/pages.yml` | builds the app and puts it on GitHub Pages |
 
@@ -280,6 +288,29 @@ Other limits: "both" is rarely detected (it's the rarest class, 203 training bre
 and with only 61 training patients the validation score jumps around a lot between
 epochs.
 
+## Saved models (.pkl)
+
+Dr. Khaled asked us to save the models as `.pkl` files for the Pi. Rayan trained both
+models again in `Nafas_training_Notebook.ipynb` (1 December 2026) and saved them in
+`pickles/`. The notebook also loads the `.pkl` files back and checks they give the same
+answers as before.
+
+| | Cough (`nafas_cough_model.pkl`) | Lung (`nafas_lung_model.pkl`) |
+|---|---|---|
+| test set | 66,324 clips | 2,756 breaths |
+| main score | F1 0.954 | ICBHI 0.533 |
+| other scores | precision 0.957, recall 0.950, specificity 0.987, ROC AUC 0.997 | Se 0.337, Sp 0.728, macro F1 0.383, normal vs abnormal F1 0.501 |
+| threshold | 0.81 (chosen on val) | - |
+| with noise (cough F1) | 0.949 (20 dB), 0.938 (10 dB), 0.923 (5 dB), 0.893 (0 dB) | - |
+| size | 1.2 MB | 44.8 MB (on the Releases page) |
+
+The cough `.pkl` was trained on the round 1/2 clips with noise mixing, so it does not
+have the round 3 fix for loud voices yet. Across 5 training runs the lung score is
+0.502 ± 0.024, and averaging the 5 models gives 0.525.
+
+A `.pkl` file can run code when it is loaded, so on the Pi we check each file's SHA-256
+before loading it.
+
 ## Phone app
 
 The app is a React + Vite + TypeScript PWA. Both models run inside the phone's
@@ -294,7 +325,8 @@ browser with onnxruntime-web, so the audio stays on the phone. More details are 
   At the end it colors each spot and tells you if left and right sound different.
 - Computer screen: open the app with `#display` on a computer and scan the QR code with
   the phone. The computer then shows the cough count and the lung check live. We used
-  MQTT for this because it's what we plan to use on the Pi. Only numbers and labels
+  MQTT for this demo. On the Pi, the vest will send its audio over a TLS socket
+  instead (Dr. Khaled's advice). Only numbers and labels
   are sent, and they are encrypted with a key that is only inside the QR code.
 - It's hosted on Vercel, with GitHub Pages as a backup. Both update when we push to
   `main`.
@@ -311,7 +343,10 @@ How we tested it (playing recordings instead of using the mic):
 ## Next steps
 
 - Record coughs and breaths with the vest mics and fine-tune both models on them.
-- Move the models from the phone to the Raspberry Pi, using audio from the ESP32 mics.
-  In our design the ESP32 only collects the audio and the Pi does all the AI.
+- Move the models from the phone to the Raspberry Pi (`.pkl` files), using audio from
+  the 3 LM393 mics on the ESP32, sent over a TLS socket. In our design the ESP32 only
+  collects the audio and the Pi does all the AI.
+- Build the final patient app with React Native and Expo, and the doctor dashboard with
+  React.
 - Lung model: add HF_Lung and average a few training runs.
 - Cough model: add more everyday sounds to reduce false alarms.
