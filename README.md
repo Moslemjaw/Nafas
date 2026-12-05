@@ -25,25 +25,21 @@ the link). Backup copy: https://moslemjaw.github.io/Nafas/
 - Moslem Jawich
 - Rayan Alsousou
 
-Supervisors: Dr. Khaled Alanezi and Abdullah Karar
+Supervisors: Dr. Khaled Alanezi and Dr. Abdullah Karar
 
 ## Where we are now
 
-The final models for the Raspberry Pi are saved as `.pkl` files in `pickles/` (see
-[Saved models](#saved-models-pkl)). These are the numbers in our SRS and report:
+Our main source is `Nafas_training_Notebook.ipynb`. It trains and tests both models and
+saves them as `.pkl` files in `pickles/`, which is what the Raspberry Pi will load.
+These are the numbers in our SRS, report and slides:
 
 | Model | Trained on | Tested on | Result | Size |
 |---|---|---|---|---|
-| Cough detector | COUGHVID, Coswara, ESC-50 | 66,324 clips from people the model never saw | F1 0.954 (precision 0.957, recall 0.950), threshold 0.81 | 294k params, 1.2 MB |
-| Lung sounds | ICBHI 2017 | official test split, 2,756 breaths from 49 patients | ICBHI score 0.533 (Se 0.337, Sp 0.728) | 11.2M params, 44.8 MB |
-
-The phone app still uses the round 3 ONNX models (cough F1 0.948 with threshold 0.85,
-lung 0.537), described below.
+| Cough detector | COUGHVID, Coswara, ESC-50 (449,617 clips) | 66,324 clips from people the model never saw | F1 0.954 (precision 0.957, recall 0.950, specificity 0.987), threshold 0.81 | 294k params, 1.2 MB |
+| Lung sounds | ICBHI 2017 (6,781 breaths) | official test split, 2,756 breaths from 49 patients | ICBHI score 0.533 (Se 0.337, Sp 0.728) | 11.2M params, 44.8 MB |
 
 Both models learned from other people's phones and stethoscopes, not from our vest
-mics, so we still need to record our own data and fine-tune on it. Our first real test
-on the phone (a lung check on one of us) came out normal for both lungs, which is what
-we expected.
+mics, so we still need to record our own data and fine-tune on it.
 
 ## Datasets
 
@@ -69,7 +65,7 @@ vest recordings are the most important missing piece.
 | `train.py` | cough model: features, training, testing, ONNX export, copy to the app |
 | `lung_prep.py` | cuts the ICBHI recordings into labelled breaths |
 | `train_lung.py` | lung model: same steps, with a choice of small CNN or ResNet18 |
-| `Nafas_training_Notebook.ipynb` | trains and tests both models again and saves them as `.pkl` files |
+| `Nafas_training_Notebook.ipynb` | our main notebook: trains and tests both models and saves them as `.pkl` files |
 | `pickles/` | the saved `.pkl` models and results (the lung model is on the Releases page) |
 | `web/` | the phone app (React + Vite + TypeScript), see [web/README.md](web/README.md) |
 | `.github/workflows/pages.yml` | builds the app and puts it on GitHub Pages |
@@ -94,12 +90,12 @@ python train.py web --data cough_dataset
 Everything is converted to 16 kHz mono. For cough recordings we find the loud parts
 with `librosa.effects.split` (30 dB below the peak, at least 100 ms) and take a 1 s clip
 around each one. For everything else we slide a 1 s window with a 0.5 s step and skip
-the silent parts. Since round 3 we also cut the speech, breathing and everyday sounds
-the same way as the coughs (1 s around each loud part), see round 3 below for why.
+the silent parts.
 
 We split the data 70/15/15 by person (or by recording for ESC-50), so nobody appears
 in both training and testing. Otherwise the test score would partly measure how well
-the model remembers voices. For rounds 1 and 2 we had 449,617 clips:
+the model remembers voices. We have 449,617 clips, about 3.2 not-cough clips for every
+cough:
 
 | Split | cough | not cough |
 |---|---|---|
@@ -107,109 +103,93 @@ the model remembers voices. For rounds 1 and 2 we had 449,617 clips:
 | val | 16,102 | 54,286 |
 | test | 15,903 | 50,421 |
 
-Round 3 added 123,783 more not-cough clips (573,400 in total).
-
 ### The model
 
 The input is a log-mel spectrogram (25 ms window, 10 ms hop, 64 mel bands from 50 Hz
 to 8 kHz), which gives a 64 × 101 image per clip. The network is 4 conv blocks
 (16, 32, 64, 128 channels) with batch norm and max pooling, then global average
-pooling and one output. 293,841 parameters in total.
+pooling, dropout 0.3 and one output. 293,841 parameters in total.
 
 Training details:
 
 - binary cross-entropy, with coughs weighted ~3.2× because there are 3.2× more
   non-cough clips
-- AdamW, one-cycle learning rate (max 3e-3), batch size 256
+- AdamW, one-cycle learning rate (max 3e-3), batch size 256, 25 epochs
 - augmentation: random gain, small time shifts, one frequency mask and one time mask
-- background noise mixing (round 2 only): half the training clips get a random
-  non-cough clip added at 0 to 20 dB SNR
+- background noise mixing: half the training clips get a random non-cough clip added
+  at 0 to 20 dB SNR
 - after every epoch we pick the threshold with the best F1 on val and keep the best
   epoch. The test set is only used once at the end.
 
 ### Results
 
-We trained three rounds. Round 1 was 10 epochs without noise mixing. It did well on
-clean audio but we were worried about real rooms, so round 2 added noise mixing and
-trained for 25 epochs.
+On the test set (66,324 clips from people the model never saw), with the threshold
+chosen on val (0.81):
 
-| | Round 1 | Round 2 |
+| | predicted not cough | predicted cough |
 |---|---|---|
-| threshold (from val) | 0.79 | 0.83 |
-| F1 | 0.953 | 0.954 |
-| precision | 0.955 | 0.960 |
-| recall | 0.951 | 0.948 |
-| ROC AUC | 0.996 | 0.996 |
-| false alarms | 706 | 621 |
-| missed coughs | 787 | 833 |
+| not cough | 49,750 | 671 (false alarms) |
+| cough | 797 (missed) | 15,106 |
 
-On clean audio the two rounds are almost the same. The difference shows up when we add
-noise to the test clips:
+| F1 | precision | recall | specificity | accuracy | ROC AUC |
+|---|---|---|---|---|---|
+| 0.954 | 0.957 | 0.950 | 0.987 | 0.978 | 0.997 |
 
-| Noise level | Round 1 F1 | Round 2 F1 | Round 1 recall | Round 2 recall |
+With background noise mixed into the test clips:
+
+| Noise level | F1 | recall | precision |
+|---|---|---|---|
+| clean | 0.953 | 0.950 | 0.957 |
+| 20 dB SNR | 0.949 | 0.946 | 0.952 |
+| 10 dB SNR | 0.938 | 0.927 | 0.948 |
+| 5 dB SNR | 0.923 | 0.902 | 0.945 |
+| 0 dB SNR | 0.893 | 0.850 | 0.940 |
+
+Even when the noise is as loud as the cough, it still finds 85% of coughs. In an
+earlier run without noise mixing, F1 dropped to 0.665 at 0 dB, so noise mixing is
+what makes it work in a real room.
+
+By dataset:
+
+| Dataset | test coughs | test non-coughs | coughs caught | false-alarm rate |
 |---|---|---|---|---|
-| clean | 0.953 | 0.954 | 0.951 | 0.948 |
-| 20 dB SNR | 0.912 | 0.948 | 0.870 | 0.943 |
-| 10 dB SNR | 0.845 | 0.937 | 0.760 | 0.926 |
-| 5 dB SNR | 0.774 | 0.922 | 0.657 | 0.899 |
-| 0 dB SNR | 0.665 | 0.894 | 0.518 | 0.849 |
+| Coswara | 3,746 | 48,213 | 0.925 | 0.013 |
+| COUGHVID | 12,145 | 0 | 0.958 | - |
+| ESC-50 | 12 | 2,208 | 1.000 | 0.013 |
 
-When the noise is as loud as the cough, round 1 misses about half of the coughs and
-round 2 still gets 85% of them.
+The everyday sounds most often called a cough (ESC-50) were sneezing (10), laughing
+(7), dog (4) and clock tick (3).
 
-### Round 3: loud voices counted as coughs
-
-When we tried the app, loud talking was sometimes counted as a cough. We found the
-reason: the app always looks at 1 s centered on a loud sound, and in training only the
-coughs were cut that way. Speech and breathing were cut with a sliding window, so the
-model rarely saw a loud word centered in the clip and partly learned "loud sound in the
-middle = cough".
-
-We checked this on speech from people in the test set. Centered on the loud part (like
-the app does), round 2 called 7.1% of loud vowel sounds a cough, compared to 0.6% with
-sliding windows.
-
-So in round 3 we also cut speech, breathing and everyday sounds around their loud parts
-and added them as not-cough clips, then trained again (25 epochs, noise mixing). Results
-the way the app sees them (250 test people):
-
-| Sound | Round 2 | Round 3 (final) |
-|---|---|---|
-| vowel "a" called a cough | 7.1% | 3.5% |
-| vowels "e" / "o" | 5.5% | 2.2% / 2.7% |
-| deep / shallow breathing | 6.8% / 8.8% | 2.7% / 3.1% |
-| counting (normal / fast) | 1.9% / 3.1% | 0.8% / 1.9% |
-| heavy / shallow coughs found | 96.6% / 93.4% | 94.9% / 91.4% |
-
-On the original test set round 3 gets F1 0.948 (precision 0.975, recall 0.923, 380
-false alarms instead of 621). So it misses a few more coughs, but it gives about half
-the false alarms on loud voices and two to three times fewer on breathing, which
-matters more for a device that listens all day. We also tried ignoring long sounds,
-but the false alarms from voices are short, just like coughs, so that didn't help.
-The app uses round 3 with a threshold of 0.85.
-
-By dataset (round 2): COUGHVID recall 0.953, Coswara precision 0.854 / recall 0.929,
-and on ESC-50 about 1.1% of everyday sounds were wrongly called coughs (25 out of
-2,208).
+**First test on our own mic.** On a recording made with our own microphone (talking,
+breathing, a few coughs), the model found all the coughs, but it also counted a knock
+on the table as a cough. This matches the test results, where most false alarms come
+from everyday sounds.
 
 ### Problems we still have
 
-- Loud voices and breathing still trigger it sometimes (about 2 to 3% of loud
-  sounds), even after round 3. Around 1% of everyday sounds also trigger it. ESC-50 is only ~3% of our training data, so we think adding more varied sounds
-  (FSD50K or AudioSet) would fix it.
+- Some everyday sounds (sneezing, laughing, knocks) still trigger it. We plan to add
+  more negative examples (knocks, claps, doors, dropped objects) to training.
 - All the training audio comes from phones. The vest mics will sound different, so we
   need a few hundred of our own recordings for fine-tuning.
 - It only knows that someone coughed, not why.
 
+### Earlier experiments
+
+Before the notebook we tried a few rounds. Without noise mixing (round 1) F1 fell from
+0.953 on clean audio to 0.665 at 0 dB. In round 3 we also cut speech and breathing
+around their loud parts, which cut false alarms on loud voices by about half
+(F1 0.948, threshold 0.85). The phone app in `web/` still uses that round 3 model.
+
 ### Using the trained model
 
-`cough_dataset/model.pt` has the weights, the per-band mean and std, and the
-threshold. `model.onnx` is the same network (outputs match PyTorch to about 3e-6).
-To score a 1 s, 16 kHz window `y`:
+`pickles/nafas_cough_model.pkl` has the network, the per-band mean and std, the
+threshold and the test results. To score a 1 s, 16 kHz window `y`:
 
 1. `x = log(melspectrogram(y, sr=16000, n_fft=400, hop_length=160, n_mels=64, fmin=50, fmax=8000) + 1e-6)`
 2. `x = (x - mean) / std`
-3. run it as `[1, 1, 64, 101]`; it's a cough if `sigmoid(logit) >= 0.85`
+3. run it as `[1, 1, 64, 101]`; it's a cough if `sigmoid(logit) >= 0.81`
+
+A `.pkl` file can run code when it is loaded, so on the Pi we check its SHA-256 first.
 
 ## Lung model
 
@@ -237,79 +217,67 @@ How we set it up:
 - The ICBHI score is (Se + Sp) / 2, where Sp is normal breaths called normal and Se is
   abnormal breaths given the exact right class.
 
+Training: ResNet18 pretrained on ImageNet (the 1-channel log-mel is stretched to 128
+bands and copied to 3 channels), a new head with dropout 0.3 and 4 outputs,
+cross-entropy with class weights, AdamW (lr 1e-3), batch size 64, 30 epochs, mixup 0.4.
+11,178,564 parameters.
+
+| Split | patients | normal | crackle | wheeze | both |
+|---|---|---|---|---|---|
+| train | 61 | 1,774 | 1,028 | 390 | 203 |
+| val | 16 | 279 | 158 | 96 | 97 |
+| test | 49 | 1,579 | 649 | 385 | 143 |
+
 ### Results
 
-We tried three rounds:
+On the official test split (2,756 breaths from 49 patients):
 
-| | Round 1 | Round 2 | Round 3 (final) |
-|---|---|---|---|
-| model | small CNN | small CNN | ResNet18 pretrained on ImageNet |
-| training | 60 epochs | 40 epochs, per-recording norm, mixup 0.4 | 30 epochs, per-recording norm, mixup 0.4 |
-| Se | 0.373 | 0.412 | 0.371 |
-| Sp | 0.508 | 0.636 | 0.703 |
-| ICBHI score | 0.440 | 0.524 | 0.537 |
-| normal vs abnormal | 0.543 | 0.598 | 0.608 |
-| size | 1.2 MB | 1.2 MB | 44.7 MB |
+| ICBHI score | Se | Sp | accuracy | macro F1 | normal vs abnormal F1 |
+|---|---|---|---|---|---|
+| 0.533 | 0.337 | 0.728 | 0.561 | 0.383 | 0.501 |
 
-Recall per class:
+| true \ predicted | normal | crackle | wheeze | both | recall |
+|---|---|---|---|---|---|
+| normal | 1,150 | 191 | 235 | 3 | 0.728 |
+| crackle | 391 | 231 | 26 | 1 | 0.356 |
+| wheeze | 182 | 24 | 161 | 18 | 0.418 |
+| both | 67 | 19 | 52 | 5 | 0.035 |
 
-| | normal | crackles | wheeze | both |
-|---|---|---|---|---|
-| round 2 (CNN) | 0.64 | 0.46 | 0.48 | 0.04 |
-| round 3 (ResNet18) | 0.70 | 0.46 | 0.32 | 0.14 |
+Papers on this split get about 0.50 to 0.55 with small models, so we are in the normal
+range. Many crackles and wheezes are called normal, and "both" (the rarest class) is
+almost never found. Finding more abnormal breaths is the main thing to improve.
 
-From what we read, papers on this split get around 0.50 to 0.55 with small CNNs
-trained from scratch, and 0.60 to 0.65 for the best models (mostly pretrained). So we
-are in the normal range but not near the top.
+The score also depends on the random seed. Over 5 training runs it is 0.502 ± 0.024,
+and averaging the 5 models gives 0.525 and finds more "both" breaths (0.147 instead of
+0.035). So differences under about 0.02 between two single runs don't mean much.
 
-The pretrained model only gained 0.013, and we only ran each setup once, so part of
-that could be luck. Where it clearly helped was with the different stethoscopes (see
-below). On the other hand it catches fewer wheezes than the small CNN. It takes about
-10 ms per breath on a laptop CPU, which should be fine on a Raspberry Pi 5.
+Before the ResNet18 we tried the small cough CNN: 0.440 at first, and 0.524 after adding
+per-recording normalization and mixup.
 
 ### The stethoscope problem
 
 The biggest problem we found is that in ICBHI the type of stethoscope is mixed up with
 the labels:
 
-| Stethoscope | train breaths | test breaths | score, round 2 | score, round 3 |
-|---|---|---|---|---|
-| AKG C417L | 2,109 | 1,836 | 0.578 | 0.535 |
-| Meditron | 783 (73% normal) | 459 | 0.527 | 0.607 |
-| Littmann 3200 | 28 (mostly wheeze) | 461 (mostly normal) | 0.374 | 0.448 |
+| Stethoscope | train breaths | test breaths | Se | Sp | score |
+|---|---|---|---|---|---|
+| AKG C417L | 2,109 | 1,836 | 0.337 | 0.784 | 0.561 |
+| Meditron | 783 (73% normal) | 459 | 0.200 | 0.914 | 0.557 |
+| Littmann 3200 | 28 (mostly abnormal) | 461 (70% normal) | 0.485 | 0.388 | 0.436 |
 
-The model hardly saw the Littmann 3200 in training, and what it saw was mostly wheezes,
-so the small CNN called most Littmann test breaths abnormal. ResNet18 did better but
-it's still the worst device. Our vest will only have one mic type so this exact
-problem won't happen there, but it shows the model has to be fine-tuned on vest
-recordings before we can trust it.
-
-Other limits: "both" is rarely detected (it's the rarest class, 203 training breaths),
-and with only 61 training patients the validation score jumps around a lot between
-epochs.
+The model hardly saw the Littmann 3200 in training, and what it saw was mostly
+abnormal, so it calls many Littmann test breaths abnormal. Our vest will only have one
+mic type, so this exact problem won't happen there, but it shows the model has to be
+fine-tuned on vest recordings before we can trust it.
 
 ## Saved models (.pkl)
 
-Dr. Khaled asked us to save the models as `.pkl` files for the Pi. Rayan trained both
-models again in `Nafas_training_Notebook.ipynb` (1 December 2026) and saved them in
-`pickles/`. The notebook also loads the `.pkl` files back and checks they give the same
-answers as before.
-
-| | Cough (`nafas_cough_model.pkl`) | Lung (`nafas_lung_model.pkl`) |
-|---|---|---|
-| test set | 66,324 clips | 2,756 breaths |
-| main score | F1 0.954 | ICBHI 0.533 |
-| other scores | precision 0.957, recall 0.950, specificity 0.987, ROC AUC 0.997 | Se 0.337, Sp 0.728, macro F1 0.383, normal vs abnormal F1 0.501 |
-| threshold | 0.81 (chosen on val) | - |
-| with noise (cough F1) | 0.949 (20 dB), 0.938 (10 dB), 0.923 (5 dB), 0.893 (0 dB) | - |
-| size | 1.2 MB | 44.8 MB (on the Releases page) |
-
-The cough `.pkl` was trained on the round 1/2 clips with noise mixing, so it does not
-have the round 3 fix for loud voices yet. Across 5 training runs the lung score is
-0.502 ± 0.024, and averaging the 5 models gives 0.525.
-
-A `.pkl` file can run code when it is loaded, so on the Pi we check each file's SHA-256
-before loading it.
+The notebook saves both models in `pickles/` (`nafas_cough_model.pkl`, and
+`nafas_lung_model.pkl`, 44.8 MB, which is on the Releases page because it is too big
+for this folder) plus `nafas_results.pkl` with all the test results. It also loads the
+`.pkl` files back and checks they give the same answers (100% of 2,000 cough clips and
+2,756 breaths). Each file has the model, the feature settings, the threshold, the test
+results and how to use it.
 
 ## Phone app
 
