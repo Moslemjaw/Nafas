@@ -43,6 +43,56 @@ These are the numbers in our SRS, report and slides:
 Both models learned from other people's phones and stethoscopes, not from our vest
 mics, so we still need to record our own data and fine-tune on it.
 
+## Run the models on a Raspberry Pi
+
+You need a Raspberry Pi 4 or 5 with **64-bit** Raspberry Pi OS (PyTorch has no 32-bit
+version) and internet.
+
+**1. Install (one command, about 10 minutes):**
+
+```bash
+curl -sSL https://raw.githubusercontent.com/Moslemjaw/Nafas/main/pi/install.sh | bash
+```
+
+This:
+- downloads the code to `~/nafas`
+- installs Python, PyTorch and librosa
+- downloads both models (the lung model comes from [Release v1.0](https://github.com/Moslemjaw/Nafas/releases/tag/v1.0))
+- checks each model file's SHA-256
+- runs a self-test
+
+**2. Use it from the terminal:**
+
+```bash
+cd ~/nafas && source .venv/bin/activate
+python pi/nafas_pi.py test                 # load both models and check them
+python pi/nafas_pi.py file recording.wav   # coughs and lung sounds in a recording
+python pi/nafas_pi.py mic                  # live, with a USB microphone (Ctrl + C to stop)
+```
+
+**3. Or connect the models to your own code:**
+
+```python
+import sys; sys.path.insert(0, "pi")
+from nafas_pi import Nafas
+
+nf = Nafas()                                # loads and checks both .pkl models
+
+# audio: 16 kHz mono float32 numpy arrays
+p = nf.cough_prob(one_second)               # probability of a cough
+is_cough = p >= nf.cough["threshold"]       # threshold 0.81
+
+label, probs = nf.lung_class(nf.lung_feats(four_seconds))
+# label is one of: normal, crackle, wheeze, both
+```
+
+If a model file has been changed, its SHA-256 won't match, and the Pi refuses to load
+it. More details are in [pi/README.md](pi/README.md).
+
+The ESP32 → Pi socket link isn't built yet. For now the Pi runs the models on
+recordings or a USB microphone. When the vest is ready, its audio frames will go into
+the same `cough_prob` and `lung_class` functions.
+
 ## Datasets
 
 All the datasets are public and already labelled. They are too big for GitHub (tens of
@@ -69,6 +119,7 @@ vest recordings are the most important missing piece.
 | `train_lung.py` | lung model: same steps, with a choice of small CNN or ResNet18 |
 | `Nafas_training_Notebook.ipynb` | our main notebook: trains and tests both models and saves them as `.pkl` files |
 | `pickles/` | the saved `.pkl` models and results (the lung model is on the Releases page) |
+| `pi/` | runs both models on the Raspberry Pi: `install.sh` (one-command setup) and `nafas_pi.py` |
 | `web/` | the phone app (React + Vite + TypeScript), see [web/README.md](web/README.md) |
 | `.github/workflows/pages.yml` | builds the app and puts it on GitHub Pages |
 
@@ -313,9 +364,9 @@ How we tested it (playing recordings instead of using the mic):
 ## Next steps
 
 - Record coughs and breaths with the vest mics and fine-tune both models on them.
-- Move the models from the phone to the Raspberry Pi (`.pkl` files), using audio from
-  the 3 LM393 mics on the ESP32, sent over a TLS socket. In our design the ESP32 only
-  collects the audio and the Pi does all the AI.
+- Connect the vest to the Pi: send audio from the 3 LM393 mics on the ESP32 over a TLS
+  socket into `pi/nafas_pi.py` (the models already run on the Pi). In our design the
+  ESP32 only collects the audio and the Pi does all the AI.
 - Build the final patient app with React Native and Expo, and the doctor dashboard with
   React.
 - Lung model: add HF_Lung and average a few training runs.
