@@ -14,3 +14,8 @@ train_log_r*.txt
 lung_train_log*.txt
 test_sounds/
 Nafas_Data.xlsx
+
+# Lung model (45 MB) is downloaded from GitHub Releases by pi/nafas_pi.py
+pickles/nafas_lung_model.pkl
+pickles/*.part
+.venv/
